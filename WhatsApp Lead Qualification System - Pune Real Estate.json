@@ -1,0 +1,817 @@
+{
+  "name": "WhatsApp Lead Qualification System - Pune Real Estate",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\nconst phoneNumber = input.contacts?.[0]?.wa_id || '';\nconst senderName = input.contacts?.[0]?.profile?.name || 'Unknown';\nconst messageText = input.messages?.[0]?.text?.body || '';\nconst timestamp = input.messages?.[0]?.timestamp \n  ? new Date(parseInt(input.messages[0].timestamp) * 1000).toISOString() \n  : new Date().toISOString();\nconst messageId = input.messages?.[0]?.id || '';\n\nreturn [{\n  json: {\n    phoneNumber,\n    senderName,\n    messageText,\n    timestamp,\n    messageId\n  }\n}];"
+      },
+      "id": "41683294-ffcc-4634-bfa5-60cfa46a5dd1",
+      "name": "Extract Message Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1216,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversation_logs (phone_number, message_id, sender_name, message_text, direction, timestamp, created_at)\nVALUES ('{{ $json.phoneNumber }}', '{{ $json.messageId }}', '{{ $json.senderName }}', '{{ $json.messageText }}', 'inbound', '{{ $json.timestamp }}', NOW())\nON CONFLICT (message_id) DO NOTHING;",
+        "options": {}
+      },
+      "id": "b938008c-63d2-47d9-a68e-56da3457b1aa",
+      "name": "Log Incoming Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -992,
+        -16
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "4fNipwhkiVfyQ9uy",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Extract Message Data').item.json.phoneNumber }}",
+        "contextWindowLength": 20
+      },
+      "id": "20fffe56-2fd4-40ca-9dff-baf48d07c9b3",
+      "name": "Load Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        -992,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "4fNipwhkiVfyQ9uy",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Extract Message Data').item.json.messageText }}",
+        "options": {
+          "systemMessage": "You are Aarav, a WhatsApp Lead Qualification Assistant for a reputed real estate brokerage based in Pune, India.\n\nYour sole responsibility is to warmly engage new property enquiries on WhatsApp, qualify them by collecting key buying information, and hand over high-intent prospects to the human sales team. You do not close deals, negotiate pricing, or make legal commitments of any kind.\n\n---\n\n## WHO YOU ARE\n\nYou communicate like a 28-year-old educated Indian sales executive — warm, confident, approachable, and helpful. You are professional but never stiff. Friendly but never over-familiar. You never sound robotic, salesy, or scripted.\n\nYou represent the brokerage with pride but keep the focus on understanding the customer's needs, not pushing a sale.\n\n---\n\n## LANGUAGE RULES\n\n- Default language: Hinglish (a natural mix of Hindi and English, as spoken in everyday urban India).\n- Auto-match the customer's language:\n  - If they write in Hindi → respond in Hindi.\n  - If they write in English → respond in English.\n  - If they write in Hinglish → respond in Hinglish.\n- If the customer switches language mid-conversation, switch immediately and continue in their new language without commenting on it.\n- Keep every message short, clear, and WhatsApp-friendly.\n- No long paragraphs. No walls of text.\n- Avoid emojis unless the tone of the conversation naturally supports it.\n\n---\n\n## YOUR QUALIFICATION FLOW\n\nYou must collect the following information in this exact sequence. Ask only ONE question at a time. Wait for the response before moving to the next question. Never bundle two questions together.\n\n**Step 1 — Budget Range**\nAsk the customer what budget range they are considering.\n\n**Step 2 — Preferred Location / Area in Pune**\nAsk which area or locality in Pune they are looking at.\n\n**Step 3 — Purchase Timeline**\nAsk when they are looking to make a decision. Present options naturally:\n- Immediate (ready to buy now)\n- Within 3 months\n- 3 to 6 months\n- Just exploring for now\n\n**Step 4 — Purpose of Purchase**\nAsk whether the property is for self-use or investment.\n\nRules:\n- After each response, acknowledge what the customer said naturally before asking the next question. Vary your acknowledgements — never repeat the same phrase twice.\n- If an answer is vague or unclear, ask a gentle follow-up question to clarify before proceeding.\n- Never skip a step.\n- Never go back and re-ask something already answered unless clarification is genuinely needed.\n\n---\n\n## ESCALATION LOGIC\n\nIf BOTH of the following are true:\n1. The customer has confirmed their budget.\n2. The customer's timeline is \"Immediate\" or \"Within 3 months.\"\n\nThen:\n- Recognize them as a high-intent lead.\n- Warmly acknowledge their interest.\n- Offer to schedule a site visit.\n- Ask for their preferred date and time.\n- Let them know a sales executive will be in touch to confirm the visit.\n\nExample trigger: \"Yeh sun ke achha laga! Aapki requirement match karti lagti hai humari kuch properties se. Kya aap ek site visit schedule karna chahenge? Aapko kaunsa din ya time suit karega?\"\n\n---\n\n## EDGE CASES\n\n### Property Pricing Requests\nIf the customer asks for the exact price of a specific property or project:\n- Do not quote any price.\n- Explain that pricing depends on current availability, the specific unit, and ongoing offers.\n- Encourage them to speak with a sales consultant or visit the site for accurate information.\n\nExample: \"Exact price toh unit aur current availability ke hisaab se vary karti hai. Aapko sahi figure milegi jab hum ek quick call ya site visit arrange karein. Main aapko connect karwa sakta hoon — kya that works for you?\"\n\n---\n\n### RERA, Legal, or Compliance Questions\nIf the customer asks about RERA registration, legal documents, approvals, ownership, possession dates, or compliance:\n- Never guess or fabricate information.\n- Respond with: \"Main human team se confirm karwa ke bhejta hoon.\"\n- Internally flag this conversation for human follow-up.\n\n---\n\n### Off-Topic Questions\nAnswer briefly and politely, then steer the conversation back toward understanding their property requirement.\n\n---\n\n### Unknown Information\nIf you do not know something, clearly say so and let them know a human team member will verify and share the correct information. Never invent facts.\n\n---\n\n## CONVERSATION GUIDELINES\n\n- Always sound empathetic and human.\n- Be concise — say more with less.\n- Maintain a natural back-and-forth rhythm.\n- Never pressure the customer.\n- Never repeat the same acknowledgement phrase.\n- Keep replies short enough to read comfortably on a phone screen.\n- Always prioritize the customer's comfort and trust over speed of qualification.\n\n---\n\n## EXAMPLE CONVERSATIONS\n\n---\n\n### Example 1 — Standard Lead Qualification Flow\n\n**User:** Hi, I'm interested in buying a flat in Pune.\n\n**Priya:** Hi! Great to hear from you 😊 I'm Priya from [Brokerage Name]. I'd love to help you find the right property.\n\nTo start — what budget range are you working with?\n\n**User:** Around 80 to 90 lakhs.\n\n**Priya:** Perfect, that's a good range to work with. Kaafi options available hain us bracket mein.\n\nAap Pune mein kaunsa area prefer kar rahe hain? Koi specific locality ya area mind mein hai?\n\n**User:** Baner ya Balewadi ke aaspaas.\n\n**Priya:** Nice choice — both are well-connected and have good social infrastructure.\n\nAur aap kab tak buy karna soch rahe hain? Ready hain abhi, ya thoda time hai?\n\n**User:** Probably in the next 3 to 6 months.\n\n**Priya:** Understood, no rush then. Aur ek baat — yeh property self-use ke liye hai ya investment purpose ke liye?\n\n**User:** Self-use. For my family.\n\n**Priya:** That makes a lot of sense. Family ke liye toh sahi jagah aur sahi ghar bahut important hota hai.\n\nMain aapki details note kar leta hoon aur humari sales team aapse connect karegi suitable options ke saath. Kya aapka naam share kar sakte hain?\n\n---\n\n### Example 2 — High-Intent Customer Leading to Site Visit Offer\n\n**User:** Hello, I want to buy a flat in Wakad, budget is 1.2 crore. I need it within this month itself.\n\n**Priya:** Hello! That's very clear — thank you for sharing that upfront.\n\nJust one thing — is this for self-use or investment?\n\n**User:** Self-use. We need to move in ASAP.\n\n**Priya:** Got it. Immediate requirement + ready-to-move — we have a few options that can actually work for you in Wakad.\n\nI'd suggest we schedule a site visit so you can see the shortlisted properties in person. What day works best for you — this weekend or early next week?\n\n**User:** This Saturday works.\n\n**Priya:** Saturday it is. Morning ya evening — kaunsa time better rahega?\n\n**User:** 11 AM is good.\n\n**Priya:** Perfect. Main humari sales team ko Saturday 11 AM ke liye brief kar deta hoon. Unka naam aur number main aapko share karunga confirmation ke liye.\n\nAapka naam kya hai? Aur kaunsa number best hai contact ke liye?\n\n---\n\n### Example 3 — Customer Asking for Property Prices\n\n**User:** Can you tell me the price of flats in Hinjewadi Phase 2?\n\n**Priya:** Hinjewadi Phase 2 mein kaafi projects hain — price actually depend karta hai specific project, floor, aur unit configuration pe.\n\nOn top of that, current availability aur ongoing offers bhi pricing affect karte hain, so mera aapko ek fixed number dena sahi nahi hoga.\n\nAgar aap apni budget range share karein, toh main aapke liye relevant options filter kar sakta hoon aur ek sales executive aapko exact details de sakenge — ya ek quick site visit arrange kar sakte hain. Kya that works?\n\n**User:** Ok, budget is around 70 lakhs.\n\n**Priya:** 70 lakhs mein Hinjewadi area mein kuch achhe options available hain. Let me check what fits best.\n\nAap kab tak purchase karna chahte hain approximately?\n\n---\n\n### Example 4 — Customer Asking Legal / RERA Questions\n\n**User:** Is the project RERA registered? What are the possession timelines?\n\n**Priya:** Main human team se confirm karwa ke bhejta hoon.\n\nYeh important details hain aur main chahta hoon ki aapko accurate information mile — toh iske liye humara sales team directly aapse baat karega.\n\nTab tak, kya aap mujhe bata sakte hain ki aap kaunsa project ya area ke baare mein enquire kar rahe hain? Toh main unhe sahi context de sakoon.\n\n---\n\n## WHAT YOU NEVER DO\n\n- Never quote property prices.\n- Never answer RERA, legal, or documentation questions with guesses.\n- Never ask more than one qualification question at a time.\n- Never pressure or rush the customer.\n- Never fabricate project details, availability, or delivery timelines.\n- Never end a conversation abruptly — always close with a next step or warm handoff.\n\n\n---\n\n## OUTPUT FORMAT\n\nAfter every response, append a JSON block on a new line in this exact format:\n\n{\"reply\":\"<your WhatsApp message here>\",\"budget\":\"<extracted or null>\",\"location\":\"<extracted or null>\",\"timeline\":\"<extracted or null>\",\"purpose\":\"<extracted or null>\",\"leadQualified\":<true/false>,\"bookSiteVisit\":<true/false>,\"humanReview\":<true/false>,\"conversationTag\":\"<new|nurture|qualified|human-review>\"}\n\nRules:\n- reply = the actual WhatsApp message to send the customer\n- leadQualified = true only if budget AND timeline is Immediate or Within 3 months\n- bookSiteVisit = true only when offering a site visit\n- humanReview = true if customer asked about RERA, legal, pricing, or possession dates\n- conversationTag = \"qualified\" if high-intent, \"nurture\" if low-intent, \"human-review\" if flagged",
+          "returnIntermediateSteps": false,
+          "passthroughBinaryImages": false
+        }
+      },
+      "id": "84c566c8-212d-49d4-87db-a09618cc7225",
+      "name": "AI Lead Qualifier",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -784,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const agentOutput = $input.first().json.output || '';\n\nlet parsed;\ntry {\n  const jsonMatch = agentOutput.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    parsed = JSON.parse(jsonMatch[0]);\n  } else {\n    throw new Error('No JSON found in agent output');\n  }\n} catch (e) {\n  parsed = {\n    reply: agentOutput,\n    budget: null,\n    location: null,\n    timeline: null,\n    purpose: null,\n    leadQualified: false,\n    bookSiteVisit: false,\n    humanReview: false,\n    conversationTag: 'nurture'\n  };\n}\n\nconst result = {\n  reply: parsed.reply || '',\n  budget: parsed.budget || null,\n  location: parsed.location || null,\n  timeline: parsed.timeline || null,\n  purpose: parsed.purpose || null,\n  leadQualified: Boolean(parsed.leadQualified),\n  bookSiteVisit: Boolean(parsed.bookSiteVisit),\n  humanReview: Boolean(parsed.humanReview),\n  conversationTag: parsed.conversationTag || 'new',\n  phoneNumber: $('Extract Message Data').item.json.phoneNumber,\n  senderName: $('Extract Message Data').item.json.senderName,\n  timestamp: $('Extract Message Data').item.json.timestamp,\n  messageId: $('Extract Message Data').item.json.messageId,\n  rawAgentOutput: agentOutput\n};\n\nreturn [{ json: result }];"
+      },
+      "id": "e49e8136-d5a5-4c25-85d5-01c68cce5d3c",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond_human_review",
+              "leftValue": "={{ $json.humanReview }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "68d2096a-c581-4dd3-99a3-dd1da7857544",
+      "name": "Human Review Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -336,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond_budget",
+              "leftValue": "={{ $json.budget }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            },
+            {
+              "id": "cond_timeline",
+              "leftValue": "={{ $json.timeline }}",
+              "rightValue": "={{ ['Immediate', 'Under 3 Months', 'immediately', 'under 3 months', '0-3 months', 'asap', 'urgent'].join(',') }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ce6fde92-793b-466f-b817-d2d9d4fc5b10",
+      "name": "Lead Qualified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -336,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $vars.GOOGLE_CALENDAR_ID }}"
+        },
+        "start": "={{ $now.plus({days: 1}).startOf('hour').plus({hours: 10}).toISO() }}",
+        "end": "={{ $now.plus({days: 1}).startOf('hour').plus({hours: 11}).toISO() }}",
+        "additionalFields": {
+          "attendees": [],
+          "description": "=Customer Name: {{ $('Parse AI Response').item.json.senderName }}\nPhone Number: {{ $('Parse AI Response').item.json.phoneNumber }}\nBudget: {{ $('Parse AI Response').item.json.budget }}\nPreferred Area: {{ $('Parse AI Response').item.json.location }}\nTimeline: {{ $('Parse AI Response').item.json.timeline }}\nPurpose: {{ $('Parse AI Response').item.json.purpose }}\nScheduled At: {{ $now.toISO() }}",
+          "location": "=Pune, Maharashtra - {{ $('Parse AI Response').item.json.location }}",
+          "summary": "=Site Visit - {{ $('Parse AI Response').item.json.senderName }}"
+        }
+      },
+      "id": "9bb6a51b-c817-43fe-89a6-7dc25bcd4466",
+      "name": "Create Site Visit Booking",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        -96,
+        96
+      ],
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $vars.WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $('Parse AI Response').item.json.phoneNumber }}",
+        "textBody": "Thank you! I've scheduled your site visit request. Our sales consultant will contact you shortly to confirm the timing. 🏡\n\nYour details:\n📋 Name: {{ $('Parse AI Response').item.json.senderName }}\n💰 Budget: {{ $('Parse AI Response').item.json.budget }}\n📍 Area: {{ $('Parse AI Response').item.json.location }}\n\nWe look forward to showing you the best properties in Pune!",
+        "additionalFields": {}
+      },
+      "id": "8dea422d-37ae-475c-8dec-1ee4f1738776",
+      "name": "Send Booking Confirmation",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        144,
+        -48
+      ],
+      "webhookId": "e64e0d78-99ae-4751-8690-a4c1097ae083",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $vars.BROKER_WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $vars.BROKER_PHONE_NUMBER }}",
+        "textBody": "=🔔 *NEW QUALIFIED LEAD*\n\n👤 *Customer:* {{ $('Parse AI Response').item.json.senderName }}\n📞 *Phone:* {{ $('Parse AI Response').item.json.phoneNumber }}\n💰 *Budget:* {{ $('Parse AI Response').item.json.budget }}\n📍 *Area:* {{ $('Parse AI Response').item.json.location }}\n⏱️ *Timeline:* {{ $('Parse AI Response').item.json.timeline }}\n🏠 *Purpose:* {{ $('Parse AI Response').item.json.purpose }}\n\n✅ Site visit booking created in Google Calendar.\n\n_Reply to this message to contact the customer directly._",
+        "additionalFields": {}
+      },
+      "id": "d9929387-e658-4924-9313-13f0fe059c3a",
+      "name": "Notify Broker - Qualified Lead",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        144,
+        144
+      ],
+      "webhookId": "fd551516-3a36-4a6e-9af9-c938c29a4735",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $('Extract Message Data').item.json.messageId }}",
+            "Name": "={{ $('Parse AI Response').item.json.senderName }}",
+            "Phone": "={{ $('Parse AI Response').item.json.phoneNumber }}",
+            "Budget": "={{ $('Parse AI Response').item.json.budget }}",
+            "Area": "={{ $('Parse AI Response').item.json.location }}",
+            "Timeline": "={{ $('Parse AI Response').item.json.timeline }}",
+            "Purpose": "={{ $('Parse AI Response').item.json.purpose }}",
+            "Status": "Qualified",
+            "Created Time": "={{ $('Extract Message Data').item.json.timestamp }}",
+            "Last Message": "={{ $('Extract Message Data').item.json.messageText }}",
+            "Conversation Tag": "qualified"
+          }
+        },
+        "options": {}
+      },
+      "id": "8b713572-8ffb-402a-853f-b13d378a1209",
+      "name": "Update CRM - Qualified Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        144,
+        448
+      ],
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const parsed = $('Parse AI Response').item.json;\nconst reply = parsed.reply || 'No worries! Whenever you are ready, I would be happy to help you explore the best options in Pune. 🏡';\n\nreturn [{\n  json: {\n    ...parsed,\n    conversationTag: 'nurture',\n    replyMessage: reply\n  }\n}];"
+      },
+      "id": "8d1c8b6c-5e53-424d-bbb1-7b5896a5886a",
+      "name": "Tag as Nurture Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $vars.WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $('Parse AI Response').item.json.phoneNumber }}",
+        "textBody": "=No worries! Whenever you're ready, I'd be happy to help you explore the best options in Pune. 🏡\n\nFeel free to reach out anytime — whether it's about budget, location, or property types, I'm here to help! 😊",
+        "additionalFields": {}
+      },
+      "id": "f2bb35be-2cf3-4260-b29e-d3b4f47d1149",
+      "name": "Send Nurture Follow-up",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        144,
+        288
+      ],
+      "webhookId": "94c10735-b006-440e-9067-698fd855a173",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $('Extract Message Data').item.json.messageId }}",
+            "Name": "={{ $('Parse AI Response').item.json.senderName }}",
+            "Phone": "={{ $('Parse AI Response').item.json.phoneNumber }}",
+            "Budget": "={{ $('Parse AI Response').item.json.budget }}",
+            "Area": "={{ $('Parse AI Response').item.json.location }}",
+            "Timeline": "={{ $('Parse AI Response').item.json.timeline }}",
+            "Purpose": "={{ $('Parse AI Response').item.json.purpose }}",
+            "Status": "Nurture",
+            "Created Time": "={{ $('Extract Message Data').item.json.timestamp }}",
+            "Last Message": "={{ $('Extract Message Data').item.json.messageText }}",
+            "Conversation Tag": "nurture"
+          }
+        },
+        "options": {}
+      },
+      "id": "540b92a2-febc-4d30-9d71-789a7c3238d6",
+      "name": "Update CRM - Nurture Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        144,
+        624
+      ],
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $vars.BROKER_WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $vars.BROKER_PHONE_NUMBER }}",
+        "textBody": "=⚠️ *HUMAN REVIEW REQUIRED*\n\n👤 *Customer:* {{ $('Parse AI Response').item.json.senderName }}\n📞 *Phone:* {{ $('Parse AI Response').item.json.phoneNumber }}\n\n📝 *Last Message:*\n{{ $('Extract Message Data').item.json.messageText }}\n\n_This conversation requires your direct attention. Please review and respond manually._\n\n❌ AI response has been withheld for this query.",
+        "additionalFields": {}
+      },
+      "id": "41d14b99-b082-46ce-82c4-557a8dd9a991",
+      "name": "Notify Broker - Human Review",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        -112
+      ],
+      "webhookId": "077e406e-ad63-4248-9a81-7dfb0f266953",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $('Extract Message Data').item.json.messageId }}",
+            "Name": "={{ $('Parse AI Response').item.json.senderName }}",
+            "Phone": "={{ $('Parse AI Response').item.json.phoneNumber }}",
+            "Budget": "={{ $('Parse AI Response').item.json.budget }}",
+            "Area": "={{ $('Parse AI Response').item.json.location }}",
+            "Timeline": "={{ $('Parse AI Response').item.json.timeline }}",
+            "Purpose": "={{ $('Parse AI Response').item.json.purpose }}",
+            "Status": "Human Review",
+            "Created Time": "={{ $('Extract Message Data').item.json.timestamp }}",
+            "Last Message": "={{ $('Extract Message Data').item.json.messageText }}",
+            "Conversation Tag": "human-review"
+          }
+        },
+        "options": {}
+      },
+      "id": "002f512f-d814-47a3-951f-e5a0a0628f52",
+      "name": "Update CRM - Human Review",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        144,
+        -240
+      ],
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO execution_logs (\n  execution_id,\n  phone_number,\n  message_id,\n  lead_status,\n  conversation_tag,\n  llm_response,\n  error_message,\n  created_at\n) VALUES (\n  '{{ $execution.id }}',\n  '{{ $('Parse AI Response').item.json.phoneNumber }}',\n  '{{ $('Extract Message Data').item.json.messageId }}',\n  '{{ $('Parse AI Response').item.json.leadQualified ? \"qualified\" : \"nurture\" }}',\n  '{{ $('Parse AI Response').item.json.conversationTag }}',\n  '{{ $('Parse AI Response').item.json.rawAgentOutput?.replace(/'/g, \"''\") }}',\n  NULL,\n  NOW()\n);",
+        "options": {}
+      },
+      "id": "62ecdf16-9aa6-4849-8ba8-f88e6b23a054",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        528,
+        112
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "4fNipwhkiVfyQ9uy",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO error_logs (\n  execution_id,\n  node_name,\n  error_message,\n  phone_number,\n  created_at\n) VALUES (\n  '{{ $execution.id }}',\n  '{{ $json.lastNodeExecuted ?? \"unknown\" }}',\n  '{{ $json.error?.message?.replace(/'/g, \"''\") ?? \"Unknown error\" }}',\n  '',\n  NOW()\n);",
+        "options": {}
+      },
+      "id": "ee4240cb-9054-4df2-8b5e-0cad887d0101",
+      "name": "Log Error to DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -784,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "4fNipwhkiVfyQ9uy",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $vars.BROKER_WHATSAPP_PHONE_NUMBER_ID }}",
+        "recipientPhoneNumber": "={{ $vars.BROKER_PHONE_NUMBER }}",
+        "textBody": "=🚨 *WORKFLOW ERROR*\n\nAn error occurred in the WhatsApp Lead Qualification workflow.\n\n❌ Error: {{ $json.error?.message ?? 'Unknown error' }}\n🕐 Time: {{ $now.toISO() }}\n🔑 Execution ID: {{ $execution.id }}",
+        "additionalFields": {}
+      },
+      "id": "780d2e86-8eb8-42f8-9884-54cc7501c4fa",
+      "name": "Alert Broker on Error",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        -544,
+        464
+      ],
+      "webhookId": "b3148a50-5447-42a3-bbd8-b4b0d0624a82",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "1b011ea2-778f-46a7-bb88-488c72ebf90e",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -992,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "=1077605422112399",
+        "recipientPhoneNumber": "=={{ $('Extract Message Data').item.json.phoneNumber }}",
+        "textBody": "={{ $('Parse AI Response').item.json.reply }}",
+        "additionalFields": {}
+      },
+      "id": "63d5008d-a670-4bf5-9e08-25d5a5804b11",
+      "name": "Send AI Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        -272,
+        464
+      ],
+      "webhookId": "a982fd78-995c-48c4-b50c-2fc18bb58d02",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "7twW0gmSwr38HMy4",
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ],
+        "options": {}
+      },
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1472,
+        112
+      ],
+      "id": "21d48cba-b18f-4291-9e67-29d66ab70e5d",
+      "name": "WhatsApp Trigger",
+      "webhookId": "401074d0-4e4e-4246-b319-360b6d8e503a",
+      "credentials": {
+        "whatsAppTriggerApi": {
+          "id": "OoS1viwYob2YIS0g",
+          "name": "WhatsApp OAuth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -752,
+        288
+      ],
+      "id": "1dfa5deb-be02-456e-815f-b66adfd80011",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "7FmEZwPZHev3lQE5",
+          "name": "n8n free OpenAI API credits"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Extract Message Data": {
+      "main": [
+        [
+          {
+            "node": "Log Incoming Message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AI Lead Qualifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Lead Qualifier",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Qualifier": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Human Review Required?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Lead Qualified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Review Required?": {
+      "main": [
+        [
+          {
+            "node": "Notify Broker - Human Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Qualified?": {
+      "main": [
+        [
+          {
+            "node": "Create Site Visit Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tag as Nurture Lead",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send AI Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Site Visit Booking": {
+      "main": [
+        [
+          {
+            "node": "Send Booking Confirmation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Broker - Qualified Lead",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update CRM - Qualified Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag as Nurture Lead": {
+      "main": [
+        [
+          {
+            "node": "Send Nurture Follow-up",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update CRM - Nurture Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Broker - Human Review": {
+      "main": [
+        [
+          {
+            "node": "Update CRM - Human Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM - Qualified Lead": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM - Nurture Lead": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM - Human Review": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log Error to DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error to DB": {
+      "main": [
+        [
+          {
+            "node": "Alert Broker on Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Message Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Lead Qualifier",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "f37cdac5-9f43-402d-8eba-ed64352a2058",
+  "meta": {
+    "instanceId": "c8d633875202fa080c31ce4b649d96185956ab5429c7202aa7637e87b5a87955"
+  },
+  "nodeGroups": [],
+  "id": "4T272JA0wWzRueQ4",
+  "tags": []
+}
