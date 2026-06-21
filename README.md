@@ -1,6 +1,6 @@
 # WhatsApp AI Lead Qualification System — Pune Real Estate
 
-> An end-to-end AI-powered WhatsApp chatbot that automatically qualifies real estate leads, books site visits, and notifies brokers — built with n8n, Google Gemini, WhatsApp Business API, and PostgreSQL.
+> An end-to-end AI-powered WhatsApp chatbot that automatically qualifies real estate leads, books site visits, and notifies brokers — built with n8n, Open AI, WhatsApp Business API, and PostgreSQL.
 
 ---
 
@@ -91,7 +91,7 @@ Parse AI Response (Structured JSON)
 | Layer | Technology |
 |---|---|
 | **Automation Engine** | n8n (self-hosted / cloud) |
-| **AI Model** | Google Gemini 1.5 Flash / Claude Sonnet |
+| **AI Model** | Open AI |
 | **WhatsApp API** | Meta WhatsApp Business Cloud API |
 | **Memory / Database** | PostgreSQL (Neon — serverless) |
 | **Calendar Integration** | Google Calendar API |
